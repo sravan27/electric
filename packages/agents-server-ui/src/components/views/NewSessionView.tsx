@@ -28,6 +28,7 @@ import styles from '../NewSessionPage.module.css'
 import type {
   ElectricEntityType,
   ElectricRunner,
+  ElectricSandboxProfile,
 } from '../../lib/ElectricAgentsProvider'
 import type { StandaloneViewProps } from '../../lib/workspace/viewRegistry'
 
@@ -219,6 +220,20 @@ export function NewSessionView({
     setSelectedRunnerId(enabledRunners[0]!.id)
   }, [enabledRunners, desktopRunnerId, selectedRunnerId])
 
+  // Sandbox profiles ride alongside the runner row. Read the advertised
+  // list off whichever runner the spawn will dispatch to, sorted by
+  // label for picker stability.
+  const allSandboxProfiles = useMemo<Array<ElectricSandboxProfile>>(() => {
+    if (!selectedRunnerId) return []
+    const runner = enabledRunners.find((r) => r.id === selectedRunnerId)
+    if (!runner) return []
+    // A runner row may sync before its sandbox_profiles are populated (or
+    // predate the column), so guard against a missing/non-array value.
+    return [...(runner.sandbox_profiles ?? [])].sort((a, b) =>
+      a.label.localeCompare(b.label)
+    )
+  }, [selectedRunnerId, enabledRunners])
+
   const defaultAgent = useMemo(
     () => entityTypes.find((t) => t.name === DEFAULT_AGENT_NAME) ?? null,
     [entityTypes]
@@ -237,7 +252,8 @@ export function NewSessionView({
     async (
       typeName: string,
       args?: Record<string, unknown>,
-      initialUserText?: string
+      initialUserText?: string,
+      sandboxProfile?: string | null
     ) => {
       if (!spawnEntity) return
       setError(null)
@@ -252,6 +268,16 @@ export function NewSessionView({
                 targets: [
                   { type: `runner` as const, runnerId: selectedRunnerId },
                 ],
+              },
+            }
+          : {}),
+        // Key by the session URL for a persistent, shared workspace: files
+        // survive across wakes and spawned subagents share the container.
+        ...(sandboxProfile
+          ? {
+              sandbox: {
+                profile: sandboxProfile,
+                key: `/${typeName}/${name}`,
               },
             }
           : {}),
@@ -309,19 +335,28 @@ export function NewSessionView({
   }, [handleCancelSelected, selected, setToolbarTitle])
 
   const handleStartDefault = useCallback(
-    (text: string, args: Record<string, unknown>) => {
+    (
+      text: string,
+      args: Record<string, unknown>,
+      sandboxProfile: string | null
+    ) => {
       if (!defaultAgent) return
-      // Inject the picker's choice into the spawn args for the
-      // composer flow only — non-default agents have their own
-      // schemas and may not understand `workingDirectory`. Also
-      // remember the chosen path so the next session opens with the
-      // same default.
-      const augmented =
-        workingDirectory !== null ? { ...args, workingDirectory } : args
-      if (workingDirectory !== null) addRecentDir(workingDirectory)
-      void doSpawn(defaultAgent.name, augmented, text)
+      // Inject the picker's choice into the spawn args for the composer flow
+      // only — non-default agents have their own schemas and may not
+      // understand `workingDirectory`. A remote sandbox runs in the provider
+      // VM, so a host working directory is meaningless there: skip it (and the
+      // recent-dirs bump) for remote profiles. Otherwise remember the chosen
+      // path so the next session opens with the same default.
+      const profileIsRemote = isSandboxProfileRemote(
+        allSandboxProfiles,
+        sandboxProfile
+      )
+      const includeWorkingDir = workingDirectory !== null && !profileIsRemote
+      const augmented = includeWorkingDir ? { ...args, workingDirectory } : args
+      if (includeWorkingDir) addRecentDir(workingDirectory)
+      void doSpawn(defaultAgent.name, augmented, text, sandboxProfile)
     },
-    [defaultAgent, doSpawn, workingDirectory, addRecentDir]
+    [defaultAgent, doSpawn, workingDirectory, addRecentDir, allSandboxProfiles]
   )
 
   return (
@@ -330,14 +365,18 @@ export function NewSessionView({
         {selected ? (
           <SelectedAgentForm
             entityType={selected}
+            sandboxProfiles={allSandboxProfiles}
             onCancel={handleCancelSelected}
-            onSubmit={(args) => void doSpawn(selected.name, args)}
+            onSubmit={(args, sandboxProfile) =>
+              void doSpawn(selected.name, args, undefined, sandboxProfile)
+            }
             error={error}
           />
         ) : (
           <Picker
             defaultAgent={defaultAgent}
             otherAgents={otherAgents}
+            defaultAgentSandboxProfiles={defaultAgent ? allSandboxProfiles : []}
             onSelectType={handleSelectType}
             onStartDefault={handleStartDefault}
             spawnReady={Boolean(spawnEntity)}
@@ -357,6 +396,7 @@ export function NewSessionView({
 function Picker({
   defaultAgent,
   otherAgents,
+  defaultAgentSandboxProfiles,
   onSelectType,
   onStartDefault,
   spawnReady,
@@ -369,8 +409,13 @@ function Picker({
 }: {
   defaultAgent: ElectricEntityType | null
   otherAgents: Array<ElectricEntityType>
+  defaultAgentSandboxProfiles: Array<ElectricSandboxProfile>
   onSelectType: (t: ElectricEntityType) => void
-  onStartDefault: (text: string, args: Record<string, unknown>) => void
+  onStartDefault: (
+    text: string,
+    args: Record<string, unknown>,
+    sandboxProfile: string | null
+  ) => void
   spawnReady: boolean
   error: string | null
   workingDirectory: string | null
@@ -402,6 +447,7 @@ function Picker({
       {defaultAgent && (
         <DefaultAgentComposer
           agent={defaultAgent}
+          sandboxProfiles={defaultAgentSandboxProfiles}
           onSubmit={onStartDefault}
           disabled={!spawnReady}
           workingDirectory={workingDirectory}
@@ -583,15 +629,22 @@ function CodexDetectedPrompt(): React.ReactElement | null {
 
 function SelectedAgentForm({
   entityType,
+  sandboxProfiles,
   onCancel,
   onSubmit,
   error,
 }: {
   entityType: ElectricEntityType
+  sandboxProfiles: Array<ElectricSandboxProfile>
   onCancel: () => void
-  onSubmit: (args: Record<string, unknown>) => void
+  onSubmit: (
+    args: Record<string, unknown>,
+    sandboxProfile: string | null
+  ) => void
   error: string | null
 }): React.ReactElement {
+  const [sandboxProfile, setSandboxProfile] =
+    useSandboxProfileSelection(sandboxProfiles)
   return (
     <Stack direction="column" gap={4} className={styles.selectedFlow}>
       <div className={styles.heading}>
@@ -616,10 +669,97 @@ function SelectedAgentForm({
         <SchemaForm
           schema={entityType.creation_schema}
           submitLabel="Create"
-          onSubmit={onSubmit}
+          onSubmit={(args) => onSubmit(args, sandboxProfile)}
           onCancel={onCancel}
+          extraRows={
+            sandboxProfiles.length > 0 ? (
+              <SandboxProfileRow
+                profiles={sandboxProfiles}
+                value={sandboxProfile}
+                onChange={setSandboxProfile}
+              />
+            ) : null
+          }
         />
       </div>
+    </Stack>
+  )
+}
+
+function pickDefaultSandboxProfile(
+  profiles: ReadonlyArray<ElectricSandboxProfile>
+): string | null {
+  return profiles.length === 0 ? null : profiles[0]!.name
+}
+
+/**
+ * Picker selection that survives a live update to the advertised profile
+ * list. When the user explicitly picks a profile we remember it and restore
+ * it as soon as it's offered again — so a transient list change (e.g. a
+ * runtime restart re-advertising its profiles, which briefly drops one)
+ * can't silently downgrade an explicit choice to the default. Falls back to
+ * the default only when the user hasn't chosen.
+ */
+function useSandboxProfileSelection(
+  sandboxProfiles: ReadonlyArray<ElectricSandboxProfile>
+): readonly [string | null, (next: string) => void] {
+  const [sandboxProfile, setSandboxProfile] = useState<string | null>(() =>
+    pickDefaultSandboxProfile(sandboxProfiles)
+  )
+  const chosenRef = useRef<string | null>(null)
+  useEffect(() => {
+    setSandboxProfile((current) => {
+      const chosen = chosenRef.current
+      if (chosen && sandboxProfiles.some((p) => p.name === chosen))
+        return chosen
+      if (current && sandboxProfiles.some((p) => p.name === current))
+        return current
+      return pickDefaultSandboxProfile(sandboxProfiles)
+    })
+  }, [sandboxProfiles])
+  const choose = useCallback((next: string) => {
+    chosenRef.current = next
+    setSandboxProfile(next)
+  }, [])
+  return [sandboxProfile, choose] as const
+}
+
+function isSandboxProfileRemote(
+  profiles: ReadonlyArray<ElectricSandboxProfile>,
+  name: string | null
+): boolean {
+  return name != null && profiles.some((p) => p.name === name && p.remote)
+}
+
+function SandboxProfileRow({
+  profiles,
+  value,
+  onChange,
+}: {
+  profiles: ReadonlyArray<ElectricSandboxProfile>
+  value: string | null
+  onChange: (next: string) => void
+}): React.ReactElement {
+  return (
+    <Stack direction="column" gap={1}>
+      <Text size={1} tone="muted">
+        Sandbox
+      </Text>
+      <Select.Root<string>
+        value={value ?? ``}
+        onValueChange={(v) => {
+          if (v) onChange(v)
+        }}
+      >
+        <Select.Trigger />
+        <Select.Content>
+          {profiles.map((p) => (
+            <Select.Item key={p.name} value={p.name}>
+              {p.label}
+            </Select.Item>
+          ))}
+        </Select.Content>
+      </Select.Root>
     </Stack>
   )
 }
@@ -642,6 +782,7 @@ function inlineSchemaProperties(
 
 function DefaultAgentComposer({
   agent,
+  sandboxProfiles,
   onSubmit,
   disabled,
   workingDirectory,
@@ -651,7 +792,12 @@ function DefaultAgentComposer({
   onChangeSelectedRunner,
 }: {
   agent: ElectricEntityType
-  onSubmit: (text: string, args: Record<string, unknown>) => void
+  sandboxProfiles: ReadonlyArray<ElectricSandboxProfile>
+  onSubmit: (
+    text: string,
+    args: Record<string, unknown>,
+    sandboxProfile: string | null
+  ) => void
   disabled?: boolean
   workingDirectory: string | null
   onChangeWorkingDirectory: (path: string | null) => void
@@ -659,6 +805,14 @@ function DefaultAgentComposer({
   selectedRunnerId: string | null
   onChangeSelectedRunner: (id: string | null) => void
 }): React.ReactElement {
+  const [sandboxProfile, setSandboxProfile] =
+    useSandboxProfileSelection(sandboxProfiles)
+  // A remote sandbox lives in the provider VM, so a host working directory
+  // doesn't apply — hide the picker for those profiles.
+  const selectedProfileIsRemote = useMemo(
+    () => isSandboxProfileRemote(sandboxProfiles, sandboxProfile),
+    [sandboxProfiles, sandboxProfile]
+  )
   const [value, setValue] = useState(``)
   const [submitting, setSubmitting] = useState(false)
   const textareaRef = useRef<HTMLTextAreaElement>(null)
@@ -704,8 +858,8 @@ function DefaultAgentComposer({
     for (const [k, v] of Object.entries(args)) {
       if (v !== undefined && v !== ``) cleaned[k] = v
     }
-    onSubmit(trimmed, cleaned)
-  }, [args, disabled, onSubmit, submitting, value])
+    onSubmit(trimmed, cleaned, sandboxProfile)
+  }, [args, disabled, onSubmit, sandboxProfile, submitting, value])
 
   const isActive = Boolean(value.trim() && !disabled && !submitting)
   const placeholder = disabled ? `Connecting…` : `Ask ${agent.name} anything…`
@@ -760,11 +914,13 @@ function DefaultAgentComposer({
               />
             ) : null
           )}
-          <WorkingDirectoryPicker
-            value={workingDirectory}
-            onChange={onChangeWorkingDirectory}
-            disabled={submitting || disabled}
-          />
+          {!selectedProfileIsRemote && (
+            <WorkingDirectoryPicker
+              value={workingDirectory}
+              onChange={onChangeWorkingDirectory}
+              disabled={submitting || disabled}
+            />
+          )}
           {runners.length > 0 && (
             <RunnerPickerPill
               runners={runners}
@@ -773,6 +929,25 @@ function DefaultAgentComposer({
               disabled={submitting || disabled}
             />
           )}
+          {sandboxProfiles.length > 1 ? (
+            <PillSelect
+              label="Sandbox"
+              value={sandboxProfile ?? ``}
+              options={sandboxProfiles.map((p) => p.name)}
+              optionLabels={Object.fromEntries(
+                sandboxProfiles.map((p) => [p.name, p.label])
+              )}
+              onChange={(next) => setSandboxProfile(next)}
+              disabled={submitting || disabled}
+            />
+          ) : sandboxProfiles.length === 1 ? (
+            <span
+              className={styles.pill}
+              title={sandboxProfiles[0]!.description ?? undefined}
+            >
+              {sandboxProfiles[0]!.label}
+            </span>
+          ) : null}
         </div>
         <div className={styles.composerSendCluster}>
           {submitting && <span className={styles.composerHint}>Starting…</span>}
@@ -846,12 +1021,14 @@ function PillSelect({
   label,
   value,
   options,
+  optionLabels,
   onChange,
   disabled,
 }: {
   label: string
   value: string
   options: Array<string>
+  optionLabels?: Record<string, string>
   onChange: (value: string) => void
   disabled?: boolean
 }): React.ReactElement {
@@ -863,11 +1040,16 @@ function PillSelect({
       }}
       disabled={disabled}
     >
-      <Select.Trigger size="pill" aria-label={label} title={label} />
+      <Select.Trigger
+        size="pill"
+        aria-label={label}
+        title={label}
+        renderValue={(v) => (v ? (optionLabels?.[v] ?? v) : v)}
+      />
       <Select.Content>
         {options.map((opt) => (
           <Select.Item key={opt} value={opt}>
-            {opt}
+            {optionLabels?.[opt] ?? opt}
           </Select.Item>
         ))}
       </Select.Content>

@@ -16,6 +16,7 @@ import { CACHE_TIERS } from './types'
 import { composeToolsWithProviders } from './tool-providers'
 import type { HydratedEventSourceWake } from './event-sources'
 import type { ChangeEvent } from '@durable-streams/state'
+import type { Sandbox } from './sandbox/types'
 import type {
   AgentConfig,
   AgentHandle,
@@ -64,6 +65,7 @@ export interface HandlerContextConfig<TState extends StateProxy = StateProxy> {
   state: TState
   actions: Record<string, (...args: Array<unknown>) => unknown>
   electricTools: Array<AgentTool>
+  sandbox: Sandbox
   events: Array<ChangeEvent>
   writeEvent: (event: ChangeEvent) => void
   wakeSession: WakeSession
@@ -536,6 +538,7 @@ export function createHandlerContext<TState extends StateProxy = StateProxy>(
     actions: config.actions,
     electricTools: config.electricTools,
     signal: config.runSignal ?? new AbortController().signal,
+    sandbox: config.sandbox,
     useAgent(cfg) {
       agentConfig = cfg
       return agent

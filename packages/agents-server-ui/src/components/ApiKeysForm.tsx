@@ -13,6 +13,7 @@ export type ApiKeysFormValues = {
   openai: string
   deepseek: string
   brave: string
+  e2b: string
 }
 
 type ApiKeyFieldId = keyof ApiKeysFormValues
@@ -40,6 +41,7 @@ interface ApiKeysFormProps {
   layout?: `form` | `settings`
   showModelKeys?: boolean
   showBrave?: boolean
+  showE2b?: boolean
   /**
    * When `true`, persist on field blur (after the user has typed)
    * instead of waiting for a Save click. Hides the explicit
@@ -76,12 +78,14 @@ export function ApiKeysForm({
   layout = `form`,
   showModelKeys = true,
   showBrave = true,
+  showE2b = true,
   autoSave = false,
 }: ApiKeysFormProps): React.ReactElement {
   const [anthropic, setAnthropic] = useState(initial.anthropic)
   const [openai, setOpenai] = useState(initial.openai)
   const [deepseek, setDeepseek] = useState(initial.deepseek)
   const [brave, setBrave] = useState(initial.brave)
+  const [e2b, setE2b] = useState(initial.e2b)
   const [visibleKeys, setVisibleKeys] = useState<
     Record<ApiKeyFieldId, boolean>
   >({
@@ -89,6 +93,7 @@ export function ApiKeysForm({
     openai: false,
     deepseek: false,
     brave: false,
+    e2b: false,
   })
   const [saving, setSaving] = useState(false)
   // Tracks the last set of values we've actually persisted, so an
@@ -104,6 +109,7 @@ export function ApiKeysForm({
     openai: false,
     deepseek: false,
     brave: false,
+    e2b: false,
   })
 
   const canSave =
@@ -111,18 +117,19 @@ export function ApiKeysForm({
       (anthropic.trim().length > 0 ||
         openai.trim().length > 0 ||
         deepseek.trim().length > 0)) ||
-    (showBrave && brave.trim().length > 0)
+    (showBrave && brave.trim().length > 0) ||
+    (showE2b && e2b.trim().length > 0)
 
   const handleSave = useCallback(async (): Promise<void> => {
     if (!canSave || saving) return
     setSaving(true)
     try {
-      await onSave({ anthropic, openai, deepseek, brave })
-      persistedRef.current = { anthropic, openai, deepseek, brave }
+      await onSave({ anthropic, openai, deepseek, brave, e2b })
+      persistedRef.current = { anthropic, openai, deepseek, brave, e2b }
     } finally {
       setSaving(false)
     }
-  }, [anthropic, openai, deepseek, brave, canSave, saving, onSave])
+  }, [anthropic, openai, deepseek, brave, e2b, canSave, saving, onSave])
 
   const handleSubmit = useCallback(
     async (e: React.FormEvent) => {
@@ -154,9 +161,9 @@ export function ApiKeysForm({
   const handleAutoSaveBlur = useCallback(
     (field: ApiKeyFieldId) => {
       if (!autoSave) return
-      void persistIfDirty(field, { anthropic, openai, deepseek, brave })
+      void persistIfDirty(field, { anthropic, openai, deepseek, brave, e2b })
     },
-    [autoSave, anthropic, openai, deepseek, brave, persistIfDirty]
+    [autoSave, anthropic, openai, deepseek, brave, e2b, persistIfDirty]
   )
 
   const wrapOnChange = useCallback(
@@ -267,6 +274,24 @@ export function ApiKeysForm({
             }
           />
         )}
+        {showE2b && (
+          <SettingsRow
+            label="E2B API"
+            description="Enables the E2B remote-sandbox profile, which runs agents in isolated cloud microVMs. Looks like e2b_…"
+            splitLayout
+            control={
+              <ApiKeyInput
+                field="e2b"
+                placeholder="e2b_…"
+                value={e2b}
+                visible={visibleKeys.e2b}
+                onChange={wrapOnChange(`e2b`, setE2b)}
+                onBlur={() => handleAutoSaveBlur(`e2b`)}
+                onToggleVisible={toggleVisible}
+              />
+            }
+          />
+        )}
         {showActions && (
           <SettingsActions separator>
             {onSecondary && secondaryLabel && (
@@ -363,6 +388,21 @@ export function ApiKeysForm({
               value={brave}
               visible={visibleKeys.brave}
               onChange={setBrave}
+              onToggleVisible={toggleVisible}
+            />
+          </Field>
+        )}
+        {showE2b && (
+          <Field
+            label="E2B API (optional)"
+            description="Enables the E2B remote-sandbox profile, which runs agents in isolated cloud microVMs. Looks like e2b_…"
+          >
+            <ApiKeyInput
+              field="e2b"
+              placeholder="e2b_…"
+              value={e2b}
+              visible={visibleKeys.e2b}
+              onChange={setE2b}
               onToggleVisible={toggleVisible}
             />
           </Field>

@@ -150,8 +150,10 @@ export function CredentialsPage(): React.ReactElement {
                 deepseek:
                   status.saved.deepseek ?? status.suggested.deepseek ?? ``,
                 brave: status.saved.brave ?? ``,
+                e2b: status.saved.e2b ?? ``,
               }}
               showBrave={false}
+              showE2b={false}
               showSuggestionHint={
                 !status.hasAnyKey &&
                 Boolean(
@@ -166,6 +168,7 @@ export function CredentialsPage(): React.ReactElement {
                   openai: openai.trim() || null,
                   deepseek: deepseek.trim() || null,
                   brave: status.saved.brave ?? null,
+                  e2b: status.saved.e2b ?? null,
                 })
                 await refreshStatus()
               }}
@@ -176,7 +179,7 @@ export function CredentialsPage(): React.ReactElement {
       {isDesktop && status && (
         <SettingsSection
           title="Tools"
-          description="Optional tool provider keys used by local agents."
+          description="Optional tool and sandbox provider keys used by local agents."
         >
           <ApiKeysForm
             layout="settings"
@@ -186,17 +189,20 @@ export function CredentialsPage(): React.ReactElement {
               openai: status.saved.openai ?? ``,
               deepseek: status.saved.deepseek ?? ``,
               brave: status.saved.brave ?? status.suggested.brave ?? ``,
+              e2b: status.saved.e2b ?? status.suggested.e2b ?? ``,
             }}
             showModelKeys={false}
             showSuggestionHint={
-              !status.saved.brave && Boolean(status.suggested.brave)
+              (!status.saved.brave && Boolean(status.suggested.brave)) ||
+              (!status.saved.e2b && Boolean(status.suggested.e2b))
             }
-            onSave={async ({ brave }) => {
+            onSave={async ({ brave, e2b }) => {
               await persistApiKeys({
                 anthropic: status.saved.anthropic ?? null,
                 openai: status.saved.openai ?? null,
                 deepseek: status.saved.deepseek ?? null,
                 brave: brave.trim() || null,
+                e2b: e2b.trim() || null,
               })
               await refreshStatus()
             }}

@@ -116,6 +116,7 @@ type ApiKeys = {
   openai: string | null
   deepseek: string | null
   brave: string | null
+  e2b: string | null
 }
 
 type CodexAuthSource = `desktop-oauth` | `codex-cli` | `opencode`

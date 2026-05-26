@@ -43,6 +43,10 @@ const entitySchema = z.object({
   status: z.enum(ENTITY_STATUSES),
   tags: z.record(z.string()).default({}),
   spawn_args: z.record(z.unknown()).default({}),
+  sandbox: z
+    .object({ profile: z.string(), key: z.string().optional() })
+    .nullable()
+    .optional(),
   parent: z.string().nullable(),
   type_revision: z.coerce.number().nullable().optional(),
   inbox_schemas: z.record(z.unknown()).nullable().optional(),
@@ -60,6 +64,15 @@ const entityTypeSchema = z.object({
   serve_endpoint: z.string().nullable(),
   created_at: z.string(),
   updated_at: z.string(),
+})
+
+const sandboxProfileAdvertisementSchema = z.object({
+  name: z.string(),
+  label: z.string(),
+  description: z.string().optional(),
+  // True for off-host (remote-provider) sandboxes: the workspace lives in the
+  // provider VM, so a host working directory doesn't apply.
+  remote: z.boolean().optional(),
 })
 
 const runnerDiagnosticsSchema = z.object({
@@ -94,6 +107,12 @@ const runnerSchema = z.object({
   last_seen_at: z.string().nullable().optional(),
   liveness_lease_expires_at: z.string().nullable().optional(),
   diagnostics: runnerDiagnosticsSchema.nullable().optional(),
+  // Coerce a missing/null jsonb column to an empty list — `.default([])`
+  // covers `undefined` but not a Postgres NULL.
+  sandbox_profiles: z.preprocess(
+    (v) => (Array.isArray(v) ? v : []),
+    z.array(sandboxProfileAdvertisementSchema)
+  ),
   created_at: z.string(),
   updated_at: z.string(),
 })
@@ -111,6 +130,9 @@ const runnerRuntimeDiagnosticsSchema = z.object({
 export type ElectricEntity = z.infer<typeof entitySchema>
 export type ElectricEntityType = z.infer<typeof entityTypeSchema>
 export type ElectricRunner = z.infer<typeof runnerSchema>
+export type ElectricSandboxProfile = z.infer<
+  typeof sandboxProfileAdvertisementSchema
+>
 export type ElectricRunnerRuntimeDiagnostics = z.infer<
   typeof runnerRuntimeDiagnosticsSchema
 >
@@ -132,6 +154,7 @@ function createEntitiesCollection(baseUrl: string) {
             `status`,
             `tags`,
             `spawn_args`,
+            `sandbox`,
             `parent`,
             `type_revision`,
             `inbox_schemas`,
@@ -267,6 +290,7 @@ interface SpawnInput {
   parent?: string
   initialMessage?: unknown
   dispatch_policy?: RunnerDispatchPolicy
+  sandbox?: { profile: string; key?: string }
 }
 
 export interface SignalInput {
@@ -281,13 +305,14 @@ function createSpawnAction(
   entitiesCollection: EntitiesCollection
 ) {
   return createOptimisticAction<SpawnInput>({
-    onMutate: ({ type, name, tags, args }) => {
+    onMutate: ({ type, name, tags, args, sandbox }) => {
       entitiesCollection.insert({
         url: `/${type}/${name}`,
         type,
         status: `spawning`,
         tags: tags ?? {},
         spawn_args: args ?? {},
+        sandbox: sandbox ?? null,
         parent: null,
         created_at: Date.now(),
         updated_at: Date.now(),
@@ -301,6 +326,7 @@ function createSpawnAction(
       parent,
       initialMessage,
       dispatch_policy,
+      sandbox,
     }) => {
       const body: Record<string, unknown> = {}
       if (args) body.args = args
@@ -308,6 +334,7 @@ function createSpawnAction(
       if (parent) body.parent = parent
       if (initialMessage) body.initialMessage = initialMessage
       if (dispatch_policy) body.dispatch_policy = dispatch_policy
+      if (sandbox) body.sandbox = sandbox
 
       const res = await serverFetch(entitySpawnApiUrl(baseUrl, type, name), {
         method: `PUT`,

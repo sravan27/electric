@@ -156,6 +156,13 @@ type ApiKeys = {
    * triggers the first-launch dialog on its own.
    */
   brave: string | null
+  /**
+   * Optional. Mirrored to `E2B_API_KEY` so the built-in `e2b` sandbox
+   * profile is advertised and its remote workspaces can be created. Like
+   * brave it's optional — missing e2b just means the e2b profile isn't
+   * offered, never blocking first launch.
+   */
+  e2b: string | null
 }
 
 type CodexAuthSource = `desktop-oauth` | `codex-cli` | `opencode`
@@ -484,6 +491,7 @@ const ENV_API_KEYS_SNAPSHOT: ApiKeys = {
   openai: process.env.OPENAI_API_KEY?.trim() || null,
   deepseek: process.env.DEEPSEEK_API_KEY?.trim() || null,
   brave: process.env.BRAVE_SEARCH_API_KEY?.trim() || null,
+  e2b: process.env.E2B_API_KEY?.trim() || null,
 }
 
 let settings: DesktopSettings = { ...DEFAULT_SETTINGS }
@@ -492,6 +500,7 @@ let apiKeys: ApiKeys = {
   openai: null,
   deepseek: null,
   brave: null,
+  e2b: null,
 }
 let state: DesktopState = {
   servers: [],
@@ -1059,7 +1068,13 @@ function defaultSelectedServerId(): string | null {
 
 function normalizeApiKeys(value: unknown): ApiKeys {
   if (!value || typeof value !== `object`) {
-    return { anthropic: null, openai: null, deepseek: null, brave: null }
+    return {
+      anthropic: null,
+      openai: null,
+      deepseek: null,
+      brave: null,
+      e2b: null,
+    }
   }
   const maybe = value as Partial<Record<keyof ApiKeys, unknown>>
   const pick = (raw: unknown): string | null => {
@@ -1072,6 +1087,7 @@ function normalizeApiKeys(value: unknown): ApiKeys {
     openai: pick(maybe.openai),
     deepseek: pick(maybe.deepseek),
     brave: pick(maybe.brave),
+    e2b: pick(maybe.e2b),
   }
 }
 
@@ -1093,17 +1109,31 @@ function normalizeCodexSettings(value: unknown): CodexSettings {
 }
 
 function hasAnyApiKey(keys: ApiKeys): boolean {
-  return Boolean(keys.anthropic || keys.openai || keys.deepseek || keys.brave)
+  return Boolean(
+    keys.anthropic || keys.openai || keys.deepseek || keys.brave || keys.e2b
+  )
 }
 
 async function loadApiKeysFromSecret(ref: string): Promise<ApiKeys> {
   const raw = await getSecretStore().get(ref)
   if (!raw)
-    return { anthropic: null, openai: null, deepseek: null, brave: null }
+    return {
+      anthropic: null,
+      openai: null,
+      deepseek: null,
+      brave: null,
+      e2b: null,
+    }
   try {
     return normalizeApiKeys(JSON.parse(raw))
   } catch {
-    return { anthropic: null, openai: null, deepseek: null, brave: null }
+    return {
+      anthropic: null,
+      openai: null,
+      deepseek: null,
+      brave: null,
+      e2b: null,
+    }
   }
 }
 
@@ -1836,6 +1866,7 @@ function applyApiKeys(): void {
       | `OPENAI_API_KEY`
       | `DEEPSEEK_API_KEY`
       | `BRAVE_SEARCH_API_KEY`
+      | `E2B_API_KEY`
   ): void => {
     const value = saved ?? env
     if (value) {
@@ -1860,6 +1891,7 @@ function applyApiKeys(): void {
     ENV_API_KEYS_SNAPSHOT.brave,
     `BRAVE_SEARCH_API_KEY`
   )
+  resolveSlot(apiKeys.e2b, ENV_API_KEYS_SNAPSHOT.e2b, `E2B_API_KEY`)
 }
 
 function initialServerFromEnv(): ServerConfig | null {
@@ -3041,9 +3073,10 @@ async function stopRuntime(serverId?: string | null): Promise<void> {
 
 async function getApiKeysStatus(): Promise<ApiKeysStatus> {
   const saved = apiKeys
-  // Brave is optional (falls back to Anthropic built-in search), so
-  // it doesn't count toward "the app is configured" — the dialog
-  // only auto-opens when the user has no LLM provider key at all.
+  // Brave and e2b are optional (search falls back to Anthropic's built-in
+  // tool; e2b just gates the remote sandbox profile), so they don't count
+  // toward "the app is configured" — the dialog only auto-opens when the
+  // user has no LLM provider key at all.
   const hasAnyKey = Boolean(saved.anthropic || saved.openai || saved.deepseek)
   // Only suggest env values for slots the user hasn't already saved
   // — once they've persisted a key for a provider, the dialog should
@@ -3054,6 +3087,7 @@ async function getApiKeysStatus(): Promise<ApiKeysStatus> {
     openai: saved.openai ? null : ENV_API_KEYS_SNAPSHOT.openai,
     deepseek: saved.deepseek ? null : ENV_API_KEYS_SNAPSHOT.deepseek,
     brave: saved.brave ? null : ENV_API_KEYS_SNAPSHOT.brave,
+    e2b: saved.e2b ? null : ENV_API_KEYS_SNAPSHOT.e2b,
   }
   const codex = await getCodexStatus()
   return { hasAnyKey: hasAnyKey || codex.enabled, saved, suggested, codex }
